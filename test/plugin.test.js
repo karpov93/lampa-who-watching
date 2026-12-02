@@ -5,7 +5,7 @@
  *
  * Плагин грузится в отдельный vm-контекст с заглушкой Lampa. Проверяется
  * то, что легко сломать: условие показа, реверс порядка, пометка «наш вызов»,
- * «назад» -> родной выход и возврат гейта после отмены.
+ * «назад» через родное окно выхода и отсутствие реакции на программное закрытие.
  */
 
 const fs = require('fs');
@@ -29,7 +29,8 @@ function makeItems() {
     const add = {
         title: 'Добавить профиль',
         template: 'selectbox_icon',
-        icon: '<svg class="size-medium"><use xlink:href="#sprite-plus"></use></svg>'
+        icon: '<svg class="size-medium"><use xlink:href="#sprite-plus"></use></svg>',
+        onSelect() {}
     };
 
     // Родной порядок: [«Добавить профиль»] + reverse(profiles)
@@ -42,19 +43,21 @@ function createHarness(options) {
         token: 'token',
         profiles: [1, 2],
         loadFails: false,
-        launchAge: 0
+        launchAge: 5000
     }, options || {});
 
     const state = {
         shown: [],
         controllers: [],
+        activityEvents: [],
+        selectListeners: {},
         selectCalls: 0,
         backCalls: 0,
         refreshCalls: 0,
+        replaceCalls: 0,
         focusCalls: 0,
         nativeLeftCalls: 0,
         nativeBackCalls: 0,
-        replaceCalls: 0,
         appListeners: []
     };
 
@@ -67,13 +70,15 @@ function createHarness(options) {
             appendChild() {},
             setAttribute() {},
             id: '',
-            type: ''
+            type: '',
+            className: ''
         }),
         getElementsByTagName: () => [{ appendChild() {} }]
     };
 
     const Lampa = {
         Manifest: { app_digital: opts.version, app_version: '3.4.8-test' },
+        Platform: { is: () => false, desktop: () => false },
         Listener: {
             follow(name, fn) {
                 if (name === 'app') state.appListeners.push(fn);
@@ -89,7 +94,15 @@ function createHarness(options) {
                     back() { state.nativeBackCalls++; }
                 });
             },
-            listener: { follow() {} }
+            close() {
+                state.selectCloseCalls = (state.selectCloseCalls || 0) + 1;
+            },
+            listener: {
+                follow(name, fn) {
+                    state.selectListeners[name] = state.selectListeners[name] || [];
+                    state.selectListeners[name].push(fn);
+                }
+            }
         },
         Account: {
             Permit: { token: opts.token, profile: { id: 1 } },
@@ -128,6 +141,11 @@ function createHarness(options) {
             all() {
                 return [{ component: 'main' }];
             },
+            listener: {
+                send(name, payload) {
+                    state.activityEvents.push({ name, payload });
+                }
+            },
             replace() {
                 state.replaceCalls++;
             },
@@ -158,6 +176,11 @@ function createHarness(options) {
 
 function boot(harness) {
     harness.state.appListeners.forEach((fn) => fn({ type: 'ready' }));
+}
+
+function controller(harness) {
+    const selects = harness.state.controllers.filter((c) => c.name === 'select');
+    return selects.length ? selects[selects.length - 1].controller : null;
 }
 
 const tests = [];
@@ -235,27 +258,62 @@ test('чужие селекты не трогаем', async () => {
     assert(h.state.shown[0].items[0].title === '1080p', 'порядок не тронут');
 });
 
-test('у контроллера селекта рабочая горизонтальная навигация', async () => {
+test('контроллер подменяется только у нашего селекта', async () => {
     const h = createHarness({ profiles: [1, 2] });
     boot(h);
-    await sleep(400);
+    await sleep(GATE_DELAY + 200);
 
-    const selects = h.state.controllers.filter((c) => c.name === 'select');
-    assert(selects.length > 0, 'Controller.add(select) должен вызываться');
+    const gateController = controller(h);
+    assert(typeof gateController.left === 'function', 'left должен быть нашим');
+    const nativeLeft = h.state.nativeLeftCalls;
+    gateController.left();
+    assert(h.state.nativeLeftCalls === nativeLeft, 'left не должен закрывать панель');
 
-    const controller = selects[selects.length - 1].controller;
-    assert(typeof controller.right === 'function', 'right должен появиться');
-    assert(typeof controller.left === 'function', 'left должен быть нашим');
+    // следующий селект (например, окно «Выход») не должен получить наш контроллер
+    h.Lampa.Select.show({ title: 'Выход', items: [{ title: 'Да, выйти', out: true }, { title: 'Отмена' }] });
+    const other = controller(h);
+    other.left();
+    assert(h.state.nativeLeftCalls === nativeLeft + 1, 'у чужого селекта родной left');
+});
 
-    const native = h.state.nativeLeftCalls;
-    controller.left();
-    assert(h.state.nativeLeftCalls === native, 'left не должен закрывать панель');
+test('«назад» на гейте: просим родное окно «Выход», панель не закрываем', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    controller(h).back();
+    assert(h.state.activityEvents.length === 1, 'должно уйти одно событие backward');
+    assert(h.state.activityEvents[0].name === 'backward', 'событие backward');
+    assert(h.state.activityEvents[0].payload.count === 1, 'на корне приложения count = 1');
+    assert(h.state.backCalls === 0, 'Controller.back не нужен');
+    assert(h.state.nativeBackCalls === 0, 'панель не закрываем');
+});
+
+test('«назад» в первые секунды после запуска ничего не делает', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 0 });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    controller(h).back();
+    assert(h.state.activityEvents.length === 0, 'рано показывать окно выхода');
+    assert(h.state.nativeBackCalls === 0, 'панель остаётся');
+});
+
+test('программное закрытие селекта не вызывает окно выхода', async () => {
+    const h = createHarness({ profiles: [1, 2] });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    (h.state.selectListeners.hide || []).forEach((fn) => fn({ active: {} }));
+    (h.state.selectListeners.close || []).forEach((fn) => fn({ active: {} }));
+
+    assert(h.state.activityEvents.length === 0, 'без нажатия «назад» окна выхода быть не должно');
 });
 
 test('тот же профиль: главную не пересобираем', async () => {
     const h = createHarness({ profiles: [1, 2] });
     boot(h);
-    await sleep(400);
+    await sleep(GATE_DELAY + 200);
 
     h.state.shown[0].onSelect({ clone: { id: 1 } });
     await sleep(200);
@@ -266,7 +324,7 @@ test('тот же профиль: главную не пересобираем',
 test('другой профиль: пересобираем главную, приложение не перезапускаем', async () => {
     const h = createHarness({ profiles: [1, 2] });
     boot(h);
-    await sleep(400);
+    await sleep(GATE_DELAY + 200);
 
     h.state.shown[0].onSelect({ clone: { id: 2 } });
     await sleep(250);
@@ -277,87 +335,12 @@ test('другой профиль: пересобираем главную, пр
 test('«Добавить профиль» не пересобирает главную', async () => {
     const h = createHarness({ profiles: [1, 2] });
     boot(h);
-    await sleep(400);
+    await sleep(GATE_DELAY + 200);
 
     h.state.shown[0].onSelect({ title: 'Добавить профиль' });
     await sleep(200);
 
     assert(h.state.replaceCalls === 0, 'создание профиля — не смена профиля');
-});
-
-test('«назад» в первые 2 секунды не закрывает гейт', async () => {
-    const h = createHarness({ profiles: [1, 2], launchAge: 0 });
-    boot(h);
-    await sleep(400);
-
-    const selects = h.state.controllers.filter((c) => c.name === 'select');
-    const controller = selects[selects.length - 1].controller;
-    controller.back();
-    assert(h.state.nativeBackCalls === 0, 'рано закрывать: окно выхода ещё недоступно');
-});
-
-test('«назад» после 2 секунд отдаём родному обработчику', async () => {
-    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
-    boot(h);
-    await sleep(400);
-
-    const selects = h.state.controllers.filter((c) => c.name === 'select');
-    const controller = selects[selects.length - 1].controller;
-    controller.back();
-    assert(h.state.nativeBackCalls === 1, 'после 2 секунд панель закрывается как обычно');
-});
-
-test('«назад» на гейте: отдаём родному обработчику', async () => {
-    const h = createHarness({ profiles: [1, 2] });
-    boot(h);
-    await sleep(GATE_DELAY + 200);
-
-    h.state.shown[0].onBack();
-    await sleep(50);
-    assert(h.state.backCalls === 1, 'Controller.back должен быть вызван');
-});
-
-test('отмена родного окна «Выход» возвращает гейт', async () => {
-    const h = createHarness({ profiles: [1, 2] });
-    boot(h);
-    await sleep(GATE_DELAY + 200);
-
-    h.state.shown[0].onBack();
-    await sleep(20);
-
-    // Родное окно выхода: пункт «Да, выйти» и «Отмена»
-    const exitPrompt = {
-        title: 'Выход',
-        items: [{ title: 'Да, выйти', out: true }, { title: 'Отмена' }],
-        onSelect() {},
-        onBack() {}
-    };
-    h.Lampa.Select.show(exitPrompt);
-    exitPrompt.onSelect({ title: 'Отмена' });
-    await sleep(200);
-
-    assert(h.state.selectCalls === 2, 'после отмены выхода гейт открывается снова');
-});
-
-test('выход из приложения не возвращает гейт', async () => {
-    const h = createHarness({ profiles: [1, 2] });
-    boot(h);
-    await sleep(GATE_DELAY + 200);
-
-    h.state.shown[0].onBack();
-    await sleep(20);
-
-    const exitPrompt = {
-        title: 'Выход',
-        items: [{ title: 'Да, выйти', out: true }, { title: 'Отмена' }],
-        onSelect() {},
-        onBack() {}
-    };
-    h.Lampa.Select.show(exitPrompt);
-    exitPrompt.onSelect({ title: 'Да, выйти', out: true });
-    await sleep(200);
-
-    assert(h.state.selectCalls === 1, 'после «Да, выйти» гейт не открывается');
 });
 
 (async () => {

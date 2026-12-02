@@ -3,9 +3,9 @@
  *
  * Что делает:
  *   при старте Lampa открывает родной выбор профилей (`Lampa.Account.Profile.select`)
- *   и раскладывает его горизонтальным рядом. Всё
- *   остальное — родное: панель `Select.show`, стили, фокус, подписи, добавление
- *   профиля, PIN родительского контроля.
+ *   и раскладывает его горизонтальным рядом. Всё остальное — родное: панель
+ *   `Select.show`, стили, фокус, подписи, добавление профиля, PIN родительского
+ *   контроля.
  *
  * Чего не делает:
  *   не трогает профили, открытые из шапки/настроек (они остаются вертикальным
@@ -27,9 +27,10 @@
     var MARK = 'who-watching';
     var PROFILE_ICON_RE = /\/img\/profiles\//;
     var PENDING_TIMEOUT = 10000;    // маркер «наш вызов» живёт не дольше
-    var EXIT_TIMEOUT = 5000;        // сколько ждём родное окно «Выход»
+    var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
     var ACTIVITY_FALLBACK = 3000;   // если событие старта активности не пришло
     var PROFILES_TIMEOUT = 3000;    // не ждём ответ CUB бесконечно
+    var EXIT_MIN_AGE = 2500;        // раньше этого Lampa не показывает окно «Выход»
 
     /* CSS вставляется одной строкой; всё строго под маркером .who-watching,
        чтобы не задеть ни один другой селект Lampa. */
@@ -74,21 +75,25 @@
     ].join('\n');
 
     /* Состояние гейта:
-       pending — «следующий Select.show наш»;
-       active  — наш селект сейчас открыт (для подмены контроллера);
-       exiting — ждём родное окно «Выход», его отмена возвращает гейт. */
+       pending       — «следующий Select.show наш»;
+       expectingTune — следующий зарегистрированный контроллер селекта наш;
+       opened        — гейт в этом запуске уже был. */
     var gate = {
         pending: false,
         pendingTimer: 0,
-        exiting: false,
-        exitTimer: 0,
-        active: false,
+        expectingTune: false,
+        tuneTimer: 0,
         opened: false,
         profileId: null,
+        object: null,
         panel: null,
         focused: null,
         cover: null
     };
+
+    /* Последний зарегистрированный контроллер селекта: нужен, чтобы вернуть
+       нашу навигацию после возврата из вложенного окна («Выход»). */
+    var lastController = null;
 
     function log() {
         try {
@@ -105,7 +110,7 @@
                 Lampa.Select && typeof Lampa.Select.show === 'function' &&
                 Lampa.Account && Lampa.Account.Profile && typeof Lampa.Account.Profile.select === 'function' &&
                 Lampa.Account.Permit && Lampa.Account.Api && typeof Lampa.Account.Api.load === 'function' &&
-                Lampa.Controller && Lampa.Activity);
+                Lampa.Controller && Lampa.Activity && Lampa.Activity.listener);
         } catch (e) {
             return false;
         }
@@ -125,8 +130,8 @@
         }
     }
 
-    /* Заставка: от включения до первого кадра выбора профиля за app не видно
-       главной. Если профилей меньше двух — заставка уходит, Lampa как обычно. */
+    /* Заставка: от загрузки плагина до первого кадра выбора профиля за app не
+       видно главной. Если профилей меньше двух — заставка уходит, Lampa как обычно. */
     function showCover() {
         try {
             if (gate.cover || !document.body) return;
@@ -158,13 +163,6 @@
         return false;
     }
 
-    function isExitPrompt(items) {
-        for (var i = 0; i < items.length; i++) {
-            if (items[i] && items[i].out === true) return true;
-        }
-        return false;
-    }
-
     /* Если у профиля в CUB нет картинки (или файл не открылся), родной список
        Lampa показывает «битую» картинку. В нашем ряду подставляем родную
        заглушку Lampa — ту же, что она ставит иконке профиля в шапке. */
@@ -179,8 +177,8 @@
     /* Наш вызов профилей: экран на весь экран, профили в естественном порядке,
        «Добавить профиль» — последней плиткой. */
     function prepareGate(object) {
-        gate.active = true;
         log('gate open');
+        gate.object = object;
         object.fullsize = true;
         object.items = object.items.slice().reverse().map(withIconFallback);
 
@@ -209,16 +207,11 @@
             return result;
         };
 
-        var back = object.onBack;
-        object.onBack = function () {
-            try {
-                if (back) back.apply(this, arguments);
-            } catch (e) {
-                log('onBack', e);
-            }
-            gate.active = false;
-            requestExit();
-        };
+        gate.expectingTune = true;
+        clearTimeout(gate.tuneTimer);
+        gate.tuneTimer = setTimeout(function () {
+            gate.expectingTune = false;
+        }, TUNE_TIMEOUT);
     }
 
     function decorate(scroll) {
@@ -240,6 +233,10 @@
             follow(panel, this);
         });
         updateMask(panel);
+
+        // после возврата из вложенного окна Lampa оставляет контроллер окна —
+        // возвращаем ему нашу горизонтальную навигацию
+        if (lastController) tune(lastController);
 
         // панель выезжает 0.2 с: заставку убираем, когда она уже на месте
         setTimeout(hideCover, 260);
@@ -272,29 +269,6 @@
         panel.find('.scroll').toggleClass('scroll--mask', overflow);
     }
 
-    /* Родной контроллер селекта умеет «вверх/вниз», а «влево» закрывает панель:
-       для горизонтального ряда это неверно. Подменяем навигацию на нашей панели:
-       влево/вправо — соседняя плитка, вверх/вниз — ничего (ряд один). */
-    /* Lampa показывает своё окно «Выход» только через 2 секунды после запуска
-       (иначе «назад» просто ничего не делает). Пока окна нет — не закрываем
-       гейт: иначе нажатие «назад» тихо оставляло бы нас в приложении. */
-    function exitReady() {
-        var launched = window.app_time_launch || 0;
-        return !launched || Date.now() > launched + 2100;
-    }
-
-    function tune(controller) {
-        var nativeBack = controller.back;
-        controller.left = function () { focusStep(-1); };
-        controller.right = function () { focusStep(1); };
-        controller.up = function () {};
-        controller.down = function () {};
-        controller.back = function () {
-            if (!exitReady()) return;
-            if (nativeBack) nativeBack.apply(this, arguments);
-        };
-    }
-
     function focusStep(step) {
         try {
             var panel = gate.panel;
@@ -312,6 +286,88 @@
         }
     }
 
+    /* Родной контроллер селекта умеет «вверх/вниз», а «влево» закрывает панель:
+       для горизонтального ряда это неверно. Подменяем навигацию на нашей панели:
+       влево/вправо — соседняя плитка, вверх/вниз — ничего (ряд один).
+
+       «Назад» не закрывает панель и не дергает Controller.back() (это ломало
+       состояние, когда селект закрывался не пользователем). Вместо этого просим
+       Lampa показать её родное окно «Выход» поверх гейта — отмена возвращает
+       к выбору профиля сама, без повторного открытия. */
+    function tune(controller) {
+        controller.left = function () { focusStep(-1); };
+        controller.right = function () { focusStep(1); };
+        controller.up = function () {};
+        controller.down = function () {};
+        controller.back = function () { requestExit(); };
+    }
+
+    function exitReady() {
+        var launched = window.app_time_launch || 0;
+        return !launched || Date.now() > launched + EXIT_MIN_AGE;
+    }
+
+    function requestExit() {
+        try {
+            if (!exitReady()) return; // раньше Lampa окно «Выход» не показывает
+            var platform = Lampa.Platform;
+            if (platform && (platform.is('browser') || platform.desktop())) {
+                // на браузере/десктопе окна выхода нет — закрываем панель как родной селект
+                Lampa.Select.close();
+                return;
+            }
+            var count = Lampa.Activity.all().length;
+            Lampa.Activity.listener.send('backward', { count: count });
+        } catch (e) {
+            log('exit', e);
+        }
+    }
+
+    /* Селектбокс в Lampa один на всё приложение: если наши классы остались
+       на нём после закрытия гейта, они перекрашивают и окно «Выход», и
+       профили из шапки. Поэтому перед каждым новым селектом снимаем маркеры;
+       для своего вызова decorate поставит их снова. */
+    function stripMarkers() {
+        try {
+            var $el = window.jQuery || window.$;
+            if (!$el) return;
+            $el('.selectbox.' + MARK).removeClass(MARK + ' who-watching--overflow');
+            $el('.selectbox .scroll.scroll--horizontal').removeClass('scroll--horizontal');
+            // пояснение профилей, перенесённое под ряд, в чужих селектах лишнее
+            $el('.selectbox__content > .selectbox__text').remove();
+        } catch (e) {
+            log('strip', e);
+        }
+    }
+
+    function inspect(object) {
+        stripMarkers();
+        if (!object || !object.items || !object.items.length) return;
+        if (gate.pending && isProfiles(object.items)) {
+            gate.pending = false;
+            clearTimeout(gate.pendingTimer);
+            prepareGate(object);
+        }
+    }
+
+    function wrapSelect() {
+        if (!Lampa.Select || typeof Lampa.Select.show !== 'function') return;
+        if (Lampa.Select.show.__who_watching) return;
+
+        var original = Lampa.Select.show;
+        var wrapped = function (object) {
+            try {
+                inspect(object);
+            } catch (e) {
+                gate.pending = false;
+                log('inspect', e);
+            }
+            return original.apply(this, arguments);
+        };
+        wrapped.__who_watching = true;
+        Lampa.Select.show = wrapped;
+    }
+
     function patchController() {
         try {
             if (!Lampa.Controller || typeof Lampa.Controller.add !== 'function') return;
@@ -319,7 +375,12 @@
             var add = Lampa.Controller.add;
             var wrapped = function (name, controller) {
                 try {
-                    if (name === 'select' && gate.active && controller) tune(controller);
+                    if (name === 'select') lastController = controller;
+                    if (name === 'select' && gate.expectingTune && controller) {
+                        gate.expectingTune = false;
+                        clearTimeout(gate.tuneTimer);
+                        tune(controller);
+                    }
                 } catch (e) {
                     log('controller', e);
                 }
@@ -348,99 +409,6 @@
             hideCover();
             log('select', e);
         }
-    }
-
-    /* «Назад» на гейте — отдаём нажатие родному обработчику Lampa: на ТВ он
-       показывает родное окно «Выход». На браузере окна нет — как без плагина. */
-    function requestExit() {
-        gate.exiting = true;
-        clearTimeout(gate.exitTimer);
-        gate.exitTimer = setTimeout(function () {
-            gate.exiting = false;
-        }, EXIT_TIMEOUT);
-        setTimeout(function () {
-            try {
-                Lampa.Controller.back();
-            } catch (e) {
-                log('back', e);
-            }
-        }, 0);
-    }
-
-    /* Отмена в окне выхода возвращает к выбору профиля: остаться под прошлым
-       профилем нельзя, иначе «спрашивать каждый запуск» обходится нажатием. */
-    function wrapExit(object) {
-        gate.exiting = false;
-        clearTimeout(gate.exitTimer);
-
-        var select = object.onSelect;
-        var back = object.onBack;
-        var done = false;
-
-        function reopen() {
-            if (done) return;
-            done = true;
-            setTimeout(openGate, 80);
-        }
-
-        object.onSelect = function (item) {
-            var result = select && select.apply(this, arguments);
-            if (!item || !item.out) reopen();
-            return result;
-        };
-
-        object.onBack = function () {
-            var result = back && back.apply(this, arguments);
-            reopen();
-            return result;
-        };
-    }
-
-    /* Селектбокс в Lampa один на всё приложение: если наши классы остались
-       на нём после закрытия гейта, они перекрашивают и окно «Выход», и
-       профили из шапки. Поэтому перед каждым новым селектом снимаем маркеры;
-       для своего вызова decorate поставит их снова. */
-    function stripMarkers() {
-        try {
-            var $el = window.jQuery || window.$;
-            if (!$el) return;
-            $el('.selectbox.' + MARK).removeClass(MARK + ' who-watching--overflow');
-            $el('.selectbox .scroll.scroll--horizontal').removeClass('scroll--horizontal');
-        } catch (e) {
-            log('strip', e);
-        }
-    }
-
-    function inspect(object) {
-        stripMarkers();
-        if (!object || !object.items || !object.items.length) return;
-        if (gate.exiting && isExitPrompt(object.items)) {
-            wrapExit(object);
-            return;
-        }
-        if (gate.pending && isProfiles(object.items)) {
-            gate.pending = false;
-            clearTimeout(gate.pendingTimer);
-            prepareGate(object);
-        }
-    }
-
-    function wrapSelect() {
-        if (!Lampa.Select || typeof Lampa.Select.show !== 'function') return;
-        if (Lampa.Select.show.__who_watching) return;
-
-        var original = Lampa.Select.show;
-        var wrapped = function (object) {
-            try {
-                inspect(object);
-            } catch (e) {
-                gate.pending = false;
-                log('inspect', e);
-            }
-            return original.apply(this, arguments);
-        };
-        wrapped.__who_watching = true;
-        Lampa.Select.show = wrapped;
     }
 
     /* Профиль, под которым Lampa работает сейчас (его и показывает главная). */
@@ -477,20 +445,16 @@
         } catch (e) {}
 
         try {
-            Lampa.Select.listener.follow('hide', function () {
-                if (gate.active) log('select hidden');
-                gate.active = false;
+            function forgot(event) {
+                // закрылся именно наш селект, а не окно поверх него
+                if (!event || !event.active || event.active !== gate.object) return;
+                gate.object = null;
                 gate.panel = null;
                 gate.focused = null;
                 hideCover();
-            });
-            Lampa.Select.listener.follow('close', function () {
-                if (gate.active) log('select closed');
-                gate.active = false;
-                gate.panel = null;
-                gate.focused = null;
-                hideCover();
-            });
+            }
+            Lampa.Select.listener.follow('hide', forgot);
+            Lampa.Select.listener.follow('close', forgot);
         } catch (e) {
             log('subscribe select', e);
         }
