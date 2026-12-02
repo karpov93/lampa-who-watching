@@ -84,6 +84,9 @@
         expectingTune: false,
         tuneTimer: 0,
         opened: false,
+        /* ждём родное окно «Выход»: если отмена — вернуть гейт */
+        awaitExit: false,
+        awaitTimer: 0,
         profileId: null,
         object: null,
         panel: null,
@@ -159,6 +162,13 @@
     function isProfiles(items) {
         for (var i = 0; i < items.length; i++) {
             if (items[i] && typeof items[i].icon === 'string' && PROFILE_ICON_RE.test(items[i].icon)) return true;
+        }
+        return false;
+    }
+
+    function isExitPrompt(items) {
+        for (var i = 0; i < items.length; i++) {
+            if (items[i] && items[i].out === true) return true;
         }
         return false;
     }
@@ -307,17 +317,40 @@
         return !launched || Date.now() > launched + EXIT_MIN_AGE;
     }
 
+    /* После закрытия селекта контроллер надо вернуть в контент: иначе «назад»
+       остаётся на невидимом select и пульт перестаёт работать. Родные вызовы
+       делают это через свой onBack, у нашего такого колбэка нет. */
+    function restoreContent() {
+        try {
+            if (Lampa.Select.opened && Lampa.Select.opened()) return;
+            var enabled = Lampa.Controller.enabled && Lampa.Controller.enabled();
+            if (enabled && enabled.name === 'select') Lampa.Controller.toggle('content');
+        } catch (e) {
+            log('restore', e);
+        }
+    }
+
+    /* Окно «Выход» Lampa показывает только из контента: сначала закрываем гейт
+       (иначе его пункт «Отмена» прячет всю ветку и оставляет «мёртвый» select),
+       затем просим родной обработчик показать окно. При отмене вернём гейт. */
     function requestExit() {
         try {
             if (!exitReady()) return; // раньше Lampa окно «Выход» не показывает
             var platform = Lampa.Platform;
-            if (platform && (platform.is('browser') || platform.desktop())) {
-                // на браузере/десктопе окна выхода нет — закрываем панель как родной селект
-                Lampa.Select.close();
-                return;
-            }
-            var count = Lampa.Activity.all().length;
-            Lampa.Activity.listener.send('backward', { count: count });
+            var browser = platform && (platform.is('browser') || platform.desktop());
+            Lampa.Select.close();
+            setTimeout(function () {
+                restoreContent();
+                if (browser) return; // на браузере окна выхода нет — панель просто закрылась
+                gate.awaitExit = true;
+                clearTimeout(gate.awaitTimer);
+                gate.awaitTimer = setTimeout(function () {
+                    if (!gate.awaitExit) return;
+                    gate.awaitExit = false;
+                    openGate(); // окно не появилось — возвращаем выбор профиля
+                }, 800);
+                Lampa.Activity.listener.send('backward', { count: Lampa.Activity.all().length });
+            }, 40);
         } catch (e) {
             log('exit', e);
         }
@@ -340,9 +373,41 @@
         }
     }
 
+    /* Отмена в окне «Выход» возвращает гейт: остаться в приложении под прошлым
+       профилем нельзя, иначе «спрашивать каждый запуск» обходится нажатием. */
+    function wrapExit(object) {
+        var select = object.onSelect;
+        var back = object.onBack;
+        var done = false;
+
+        function reopen() {
+            if (done) return;
+            done = true;
+            setTimeout(openGate, 150);
+        }
+
+        object.onSelect = function (item) {
+            var result = select && select.apply(this, arguments);
+            if (!item || !item.out) reopen();
+            return result;
+        };
+
+        object.onBack = function () {
+            var result = back && back.apply(this, arguments);
+            reopen();
+            return result;
+        };
+    }
+
     function inspect(object) {
         stripMarkers();
         if (!object || !object.items || !object.items.length) return;
+        if (gate.awaitExit && isExitPrompt(object.items)) {
+            gate.awaitExit = false;
+            clearTimeout(gate.awaitTimer);
+            wrapExit(object);
+            return;
+        }
         if (gate.pending && isProfiles(object.items)) {
             gate.pending = false;
             clearTimeout(gate.pendingTimer);

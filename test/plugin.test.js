@@ -56,6 +56,11 @@ function createHarness(options) {
         refreshCalls: 0,
         replaceCalls: 0,
         focusCalls: 0,
+        selectCloseCalls: 0,
+        toggles: [],
+        selectOpen: false,
+        lastShown: null,
+        enabledName: 'select',
         nativeLeftCalls: 0,
         nativeBackCalls: 0,
         appListeners: []
@@ -65,6 +70,7 @@ function createHarness(options) {
         head: { appendChild() {} },
         body: { appendChild() {} },
         getElementById: () => null,
+        createTextNode: (text) => ({ text: String(text) }),
         createElement: () => ({
             style: {},
             appendChild() {},
@@ -88,6 +94,8 @@ function createHarness(options) {
         Select: {
             show(object) {
                 state.shown.push(object);
+                state.lastShown = object;
+                state.selectOpen = true;
                 // как настоящий Select.show: в конце регистрирует свой контроллер
                 Lampa.Controller.add('select', {
                     left() { state.nativeLeftCalls++; },
@@ -95,7 +103,12 @@ function createHarness(options) {
                 });
             },
             close() {
-                state.selectCloseCalls = (state.selectCloseCalls || 0) + 1;
+                state.selectCloseCalls++;
+                state.selectOpen = false;
+                (state.selectListeners.close || []).forEach((fn) => fn({ active: state.lastShown }));
+            },
+            opened() {
+                return state.selectOpen;
             },
             listener: {
                 follow(name, fn) {
@@ -132,6 +145,13 @@ function createHarness(options) {
             },
             collectionFocus() {
                 state.focusCalls++;
+            },
+            enabled() {
+                return { name: state.enabledName };
+            },
+            toggle(name) {
+                state.enabledName = name;
+                state.toggles.push(name);
             },
             back() {
                 state.backCalls++;
@@ -276,17 +296,62 @@ test('контроллер подменяется только у нашего �
     assert(h.state.nativeLeftCalls === nativeLeft + 1, 'у чужого селекта родной left');
 });
 
-test('«назад» на гейте: просим родное окно «Выход», панель не закрываем', async () => {
+test('«назад» на гейте: закрываем панель, возвращаем контроллер и просим окно «Выход»', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
     boot(h);
     await sleep(GATE_DELAY + 200);
 
     controller(h).back();
+    assert(h.state.selectCloseCalls === 1, 'панель закрывается родным Select.close');
+    await sleep(150);
+
+    assert(h.state.toggles.indexOf('content') >= 0, 'контроллер возвращается в контент');
     assert(h.state.activityEvents.length === 1, 'должно уйти одно событие backward');
-    assert(h.state.activityEvents[0].name === 'backward', 'событие backward');
     assert(h.state.activityEvents[0].payload.count === 1, 'на корне приложения count = 1');
     assert(h.state.backCalls === 0, 'Controller.back не нужен');
-    assert(h.state.nativeBackCalls === 0, 'панель не закрываем');
+    assert(h.state.nativeBackCalls === 0, 'наш контроллер панель не закрывает повторно');
+});
+
+test('отмена в окне «Выход» возвращает выбор профиля', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    controller(h).back();
+    await sleep(150);
+
+    const exitObject = {
+        title: 'Выход',
+        items: [{ title: 'Да, выйти', out: true }, { title: 'Отмена' }],
+        onSelect() {},
+        onBack() {}
+    };
+    h.Lampa.Select.show(exitObject);
+    exitObject.onSelect({ title: 'Отмена' });
+    await sleep(350);
+
+    assert(h.state.selectCalls === 2, 'после отмены гейт открывается снова');
+});
+
+test('выход из приложения не возвращает гейт', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    controller(h).back();
+    await sleep(150);
+
+    const exitObject = {
+        title: 'Выход',
+        items: [{ title: 'Да, выйти', out: true }, { title: 'Отмена' }],
+        onSelect() {},
+        onBack() {}
+    };
+    h.Lampa.Select.show(exitObject);
+    exitObject.onSelect({ title: 'Да, выйти', out: true });
+    await sleep(350);
+
+    assert(h.state.selectCalls === 1, 'после «Да, выйти» гейт не открывается');
 });
 
 test('«назад» в первые секунды после запуска ничего не делает', async () => {
@@ -345,7 +410,9 @@ test('«Добавить профиль» не пересобирает глав
 
 (async () => {
     let failed = 0;
+    const only = process.env.ONLY || '';
     for (const item of tests) {
+        if (only && item.name.indexOf(only) < 0) continue;
         try {
             await item.fn();
             console.log('  ok  ' + item.name);
