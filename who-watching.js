@@ -29,7 +29,6 @@
     var PENDING_TIMEOUT = 10000;    // маркер «наш вызов» живёт не дольше
     var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
     var ACTIVITY_FALLBACK = 3000;   // если событие старта активности не пришло
-    var PROFILES_TIMEOUT = 3000;    // не ждём ответ CUB бесконечно
     var EXIT_MIN_AGE = 2500;        // раньше этого Lampa не показывает окно «Выход»
 
     /* CSS вставляется одной строкой; всё строго под маркером .who-watching,
@@ -37,7 +36,7 @@
     var CSS = [
         /* заставка на время проверки профилей: главная не мелькает под панелью */
         '.who-watching-cover{position:fixed;top:0;left:0;right:0;bottom:0;' +
-            'background:#1d1f20;z-index:54;opacity:1;transition:opacity .2s}',
+            'background:#1d1f20;z-index:49;opacity:1;transition:opacity .2s}',
         '.who-watching-cover--hide{opacity:0}',
         /* панель занимает весь экран (родной режим fullsize) */
         '.who-watching .selectbox__head{padding:1.5em 2em 0}',
@@ -399,20 +398,27 @@
         };
     }
 
+    /* Возвращает false, если панель показывать не нужно (например, профиль один:
+       родной список в этом случае — одна плитка и «Добавить профиль»). */
     function inspect(object) {
         stripMarkers();
-        if (!object || !object.items || !object.items.length) return;
+        if (!object || !object.items || !object.items.length) return true;
         if (gate.awaitExit && isExitPrompt(object.items)) {
             gate.awaitExit = false;
             clearTimeout(gate.awaitTimer);
             wrapExit(object);
-            return;
+            return true;
         }
         if (gate.pending && isProfiles(object.items)) {
             gate.pending = false;
             clearTimeout(gate.pendingTimer);
+            if (object.items.length < 3) { // профиль один (плюс «Добавить профиль»)
+                hideCover();
+                return false;
+            }
             prepareGate(object);
         }
+        return true;
     }
 
     function wrapSelect() {
@@ -422,7 +428,7 @@
         var original = Lampa.Select.show;
         var wrapped = function (object) {
             try {
-                inspect(object);
+                if (inspect(object) === false) return;
             } catch (e) {
                 gate.pending = false;
                 log('inspect', e);
@@ -468,12 +474,17 @@
         try {
             Lampa.Account.Profile.select(function () {
                 gate.pending = false;
+                if (!gate.panel) hideCover();
             });
         } catch (e) {
             gate.pending = false;
             hideCover();
             log('select', e);
         }
+        // страховка: CUB может не ответить вовсе
+        setTimeout(function () {
+            if (!gate.panel) hideCover();
+        }, 12000);
     }
 
     /* Профиль, под которым Lampa работает сейчас (его и показывает главная). */
@@ -489,6 +500,21 @@
        перезагружаем. Activity.replace пересоздаёт активность без загрузчика,
        который показывает refresh(). */
     function refreshMain() {
+        // пока главная пересобирается, показываем заставку: иначе видно
+        // неактивный экран, который через несколько секунд перерисуется
+        showCover();
+        var done = false;
+        function reveal() {
+            if (done) return;
+            done = true;
+            hideCover();
+        }
+        try {
+            Lampa.Listener.follow('activity', function (e) {
+                if (e && e.type === 'start') setTimeout(reveal, 150);
+            });
+        } catch (e) {}
+        setTimeout(reveal, 20000);
         setTimeout(function () {
             try {
                 if (Lampa.Activity && typeof Lampa.Activity.replace === 'function') {
@@ -497,9 +523,10 @@
                     Lampa.Activity.refresh();
                 }
             } catch (e) {
+                hideCover();
                 log('refresh', e);
             }
-        }, 120);
+        }, 60);
     }
 
     function subscribe() {
@@ -546,55 +573,26 @@
         setTimeout(finish, ACTIVITY_FALLBACK);
     }
 
-    function profileCount(callback) {
-        var done = false;
-        function finish(list) {
-            if (done) return;
-            done = true;
-            callback(list || []);
-        }
-        setTimeout(function () { finish([]); }, PROFILES_TIMEOUT);
-        try {
-            var request = Lampa.Account.Api.load('profiles/all');
-            if (!request || typeof request.then !== 'function') return finish([]);
-            request.then(function (result) {
-                finish((result && result.profiles) || []);
-            })['catch'](function (e) {
-                log('profiles/all', e && e.message ? e.message : e);
-                finish([]);
-            });
-        } catch (e) {
-            finish([]);
-        }
-    }
-
     function maybeGate() {
-        if (gate.opened || !supported()) return;
+        if (gate.opened) return;
 
+        var ready = false;
         try {
-            if (window.lampa_settings && window.lampa_settings.account_use === false) return;
-            if (!Lampa.Account.Permit.token) return; // без аккаунта профилей нет
-        } catch (e) {
+            ready = supported() &&
+                !(window.lampa_settings && window.lampa_settings.account_use === false) &&
+                !!Lampa.Account.Permit.token; // без аккаунта профилей нет
+        } catch (e) {}
+
+        if (!ready) {
+            hideCover();
             return;
         }
 
         showCover();
-        profileCount(function (list) {
-            log('profiles', list.length);
+        whenStarted(function () {
             if (gate.opened) return;
-            if (list.length < 2) { // один профиль — спрашивать нечего
-                hideCover();
-                return;
-            }
-            whenStarted(function () {
-                log('activity started, opening gate');
-                if (gate.opened) {
-                    hideCover();
-                    return;
-                }
-                gate.opened = true;
-                openGate();
-            });
+            gate.opened = true;
+            openGate();
         });
     }
 

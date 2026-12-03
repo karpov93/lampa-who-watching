@@ -16,7 +16,8 @@ const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'who-watching.js'), 'u
 const GATE_DELAY = 300;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function makeItems() {
+function makeItems(list) {
+    list = list || [1, 2];
     const profile = (id, name, extra) => Object.assign({
         id: id,
         name: name,
@@ -34,7 +35,11 @@ function makeItems() {
     };
 
     // Родной порядок: [«Добавить профиль»] + reverse(profiles)
-    return [add, profile(2, 'Ольга'), profile(1, 'Андрей', { main: true })];
+    var items = [add];
+    for (var i = list.length - 1; i >= 0; i--) {
+        items.push(profile(list[i], 'Профиль ' + list[i], { main: i === 0 }));
+    }
+    return items;
 }
 
 function createHarness(options) {
@@ -131,7 +136,7 @@ function createHarness(options) {
                     state.selectCalls++;
                     Lampa.Select.show({
                         title: 'Профили',
-                        items: makeItems(),
+                        items: makeItems(opts.profiles),
                         onSelect() {},
                         onBack: callback,
                         onFullDraw() {}
@@ -223,8 +228,8 @@ test('2 профиля: гейт открывается, экран fullsize, п
     const object = h.state.shown[0];
     assert(object.fullsize === true, 'панель должна быть fullsize');
     assert(object.items.length === 3, 'два профиля плюс «Добавить профиль»');
-    assert(object.items[0].title === 'Андрей', 'первым идёт основной профиль');
-    assert(object.items[1].title === 'Ольга', 'вторым — остальные в естественном порядке');
+    assert(object.items[0].title === 'Профиль 1', 'первым идёт основной профиль');
+    assert(object.items[1].title === 'Профиль 2', 'вторым — остальные в естественном порядке');
     assert(object.items[2].title === 'Добавить профиль', '«Добавить профиль» — последним');
 });
 
@@ -239,11 +244,12 @@ test('у иконки профиля есть родная заглушка на
     assert(object.items[2].icon.indexOf('img_load.svg') < 0, 'у «Добавить профиль» своя иконка');
 });
 
-test('один профиль: гейт не показывается', async () => {
+test('один профиль: панель не открывается, хотя выбор профилей запрошен', async () => {
     const h = createHarness({ profiles: [1] });
     boot(h);
     await sleep(GATE_DELAY + 200);
-    assert(h.state.selectCalls === 0, 'при одном профиле спрашивать нечего');
+    assert(h.state.selectCalls === 1, 'родной вызов всё равно был — он и грузит список');
+    assert(h.state.shown.length === 0, 'панель с одной плиткой не показываем');
 });
 
 test('без аккаунта: гейт не показывается', async () => {
@@ -258,13 +264,6 @@ test('старая Lampa: ничего не делаем', async () => {
     boot(h);
     await sleep(GATE_DELAY + 200);
     assert(h.state.selectCalls === 0, 'на старом API плагин молчит');
-});
-
-test('ошибка profiles/all: гейт не показывается, Lampa работает', async () => {
-    const h = createHarness({ loadFails: true });
-    boot(h);
-    await sleep(GATE_DELAY + 200);
-    assert(h.state.selectCalls === 0, 'при ошибке сети гейта нет');
 });
 
 test('чужие селекты не трогаем', async () => {
