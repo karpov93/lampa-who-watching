@@ -538,15 +538,31 @@
             hideCoverIf(rebuildCover);
         }
 
+        /* Ждём родной индикатор загрузки. Он появляется не мгновенно после
+           старта активности, поэтому без «увиденного» загрузчика даём главной
+           пару секунд, прежде чем открыть её. */
+        var startedAt = Date.now();
+        var seenLoader = false;
+
+        function loaderVisible() {
+            var $el = window.jQuery || window.$;
+            if (!$el) return false;
+            var layer = $el('.loading-layer, .media-loading, .activity__loader');
+            return !!(layer && layer.length && layer.filter(':visible').length);
+        }
+
         function waitLoader() {
             if (done) return;
-            var $el = window.jQuery || window.$;
-            var layer = $el && $el('.loading-layer');
-            if (layer && layer.length && layer.is(':visible')) {
+            if (loaderVisible()) {
+                seenLoader = true;
                 setTimeout(waitLoader, 200);
                 return;
             }
-            reveal();
+            if (seenLoader || Date.now() - startedAt > 2500) {
+                reveal();
+                return;
+            }
+            setTimeout(waitLoader, 200);
         }
 
         function afterStart() {
