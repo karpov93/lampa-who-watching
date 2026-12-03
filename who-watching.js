@@ -38,6 +38,14 @@
         '.who-watching-cover{position:fixed;top:0;left:0;right:0;bottom:0;' +
             'background:#1d1f20;z-index:49;opacity:1;transition:opacity .2s}',
         '.who-watching-cover--hide{opacity:0}',
+        /* стеклянная тема: та же полупрозрачность и блюр, что у её панелей */
+        'body.glass--style .who-watching-cover{background:rgba(38,40,41,.55);' +
+            '-webkit-backdrop-filter:blur(1.6em);backdrop-filter:blur(1.6em)}',
+        'body.glass--style-opacity--medium .who-watching-cover{background:rgba(38,40,41,.65)}',
+        'body.glass--style-opacity--blacked .who-watching-cover{background:rgba(38,40,41,.8)}',
+        /* старые ТВ без backdrop-filter: плотнее, чтобы не просвечивала главная */
+        '@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){' +
+            'body.glass--style .who-watching-cover{background:rgba(29,31,32,.92)}}',
         /* панель занимает весь экран (родной режим fullsize) */
         '.who-watching .selectbox__head{padding:1.5em 2em 0}',
         '.who-watching .selectbox__title{font-size:2em}',
