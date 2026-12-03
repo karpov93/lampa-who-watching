@@ -98,7 +98,8 @@
         object: null,
         panel: null,
         focused: null,
-        cover: null
+        cover: null,
+        hideTimer: 0
     };
 
     /* Последний зарегистрированный контроллер селекта: нужен, чтобы вернуть
@@ -152,6 +153,10 @@
         } catch (e) {
             log('cover', e);
         }
+    }
+
+    function hideCoverIf(el) {
+        if (el && gate.cover === el) hideCover();
     }
 
     function hideCover() {
@@ -217,10 +222,18 @@
 
         var select = object.onSelect;
         object.onSelect = function (item) {
-            var result = select && select.apply(this, arguments);
             var chosen = item && item.clone;
-            // тот же профиль уже загружен — панель просто закрывается
-            if (chosen && chosen.id !== gate.profileId) refreshMain();
+            var changed = chosen && chosen.id !== gate.profileId;
+
+            var result = select && select.apply(this, arguments);
+
+            clearTimeout(gate.hideTimer);
+            restoreContent();
+
+            // тот же профиль уже загружен: панель просто закрывается
+            if (changed) refreshMain();
+            else hideCover();
+
             return result;
         };
 
@@ -255,8 +268,11 @@
         // возвращаем ему нашу горизонтальную навигацию
         if (lastController) tune(lastController);
 
-        // панель выезжает 0.2 с: заставку убираем, когда она уже на месте
-        setTimeout(hideCover, 260);
+        // панель выезжает 0.2 с: заставку убираем, когда она уже на месте.
+        // Таймер привязан к конкретной заставке: если пользователь успел выбрать
+        // профиль и показалась новая, эта её не тронет.
+        var drawnCover = gate.cover;
+        if (drawnCover) setTimeout(function () { hideCoverIf(drawnCover); }, 260);
 
         setTimeout(function () {
             follow(panel, panel.find('.selectbox-item.focus')[0] || panel.find('.selectbox-item')[0]);
@@ -490,8 +506,9 @@
             log('select', e);
         }
         // страховка: CUB может не ответить вовсе
+        var openCover = gate.cover;
         setTimeout(function () {
-            if (!gate.panel) hideCover();
+            if (!gate.panel) hideCoverIf(openCover);
         }, 12000);
     }
 
@@ -511,18 +528,40 @@
         // пока главная пересобирается, показываем заставку: иначе видно
         // неактивный экран, который через несколько секунд перерисуется
         showCover();
+        clearTimeout(gate.hideTimer);
+        var rebuildCover = gate.cover;
         var done = false;
+
         function reveal() {
             if (done) return;
             done = true;
-            hideCover();
+            hideCoverIf(rebuildCover);
         }
+
+        function waitLoader() {
+            if (done) return;
+            var $el = window.jQuery || window.$;
+            var layer = $el && $el('.loading-layer');
+            if (layer && layer.length && layer.is(':visible')) {
+                setTimeout(waitLoader, 200);
+                return;
+            }
+            reveal();
+        }
+
+        function afterStart() {
+            // даём главной показать свой загрузчик и ждём, пока он уйдёт
+            setTimeout(function () {
+                if (!done) waitLoader();
+            }, 150);
+        }
+
         try {
             Lampa.Listener.follow('activity', function (e) {
-                if (e && e.type === 'start') setTimeout(reveal, 150);
+                if (e && e.type === 'start') afterStart();
             });
         } catch (e) {}
-        setTimeout(reveal, 20000);
+        setTimeout(reveal, 15000);
         setTimeout(function () {
             try {
                 if (Lampa.Activity && typeof Lampa.Activity.replace === 'function') {
@@ -531,7 +570,7 @@
                     Lampa.Activity.refresh();
                 }
             } catch (e) {
-                hideCover();
+                hideCoverIf(rebuildCover);
                 log('refresh', e);
             }
         }, 60);
