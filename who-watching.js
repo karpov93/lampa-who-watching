@@ -99,7 +99,8 @@
         panel: null,
         focused: null,
         cover: null,
-        hideTimer: 0
+        hideTimer: 0,
+        refreshSeq: 0
     };
 
     /* Последний зарегистрированный контроллер селекта: нужен, чтобы вернуть
@@ -223,16 +224,15 @@
         var select = object.onSelect;
         object.onSelect = function (item) {
             var chosen = item && item.clone;
-            var changed = chosen && chosen.id !== gate.profileId;
+            var changed = chosen && String(chosen.id) !== String(gate.profileId);
 
             var result = select && select.apply(this, arguments);
 
             clearTimeout(gate.hideTimer);
             restoreContent();
 
-            // тот же профиль уже загружен: панель просто закрывается
             if (changed) refreshMain();
-            else hideCover();
+            awaitRefresh(changed);
 
             return result;
         };
@@ -524,60 +524,75 @@
     /* Смена профиля: главную пересобираем под новый профиль, приложение не
        перезагружаем. Activity.replace пересоздаёт активность без загрузчика,
        который показывает refresh(). */
-    function refreshMain() {
-        // пока главная пересобирается, показываем заставку: иначе видно
-        // неактивный экран, который через несколько секунд перерисуется
-        showCover();
-        clearTimeout(gate.hideTimer);
-        var rebuildCover = gate.cover;
-        var done = false;
+    /* Родной индикатор загрузки: у активности это класс activity--load
+       (колесо по центру), плюс глобальные загрузчики Lampa. */
+    function loaderVisible() {
+        var $el = window.jQuery || window.$;
+        if (!$el) return false;
+        if ($el('.activity--load').length) return true;
+        var layer = $el('.loading-layer, .media-loading');
+        return !!(layer && layer.length && layer.filter(':visible').length);
+    }
 
-        function reveal() {
-            if (done) return;
-            done = true;
-            hideCoverIf(rebuildCover);
+    /* Ждём настоящую пересборку главной: пока идёт загрузчик, держим заставку.
+       Для смены профиля пересборку запускаем сами, для того же профиля просто
+       ждём: Lampa может обновить главную чуть позже (обновление закладок). */
+    function awaitRefresh(coverNow) {
+        var seq = ++gate.refreshSeq;
+        var coverEl = null;
+        var started = Date.now();
+        var saw = false;
+
+        if (coverNow) {
+            showCover();
+            coverEl = gate.cover;
         }
 
-        /* Ждём родной индикатор загрузки. Он появляется не мгновенно после
-           старта активности, поэтому без «увиденного» загрузчика даём главной
-           пару секунд, прежде чем открыть её. */
-        var startedAt = Date.now();
-        var seenLoader = false;
-
-        function loaderVisible() {
-            var $el = window.jQuery || window.$;
-            if (!$el) return false;
-            var layer = $el('.loading-layer, .media-loading, .activity__loader');
-            return !!(layer && layer.length && layer.filter(':visible').length);
+        function done() {
+            if (seq !== gate.refreshSeq) return;
+            if (coverEl) hideCoverIf(coverEl);
+            else hideCover();
         }
 
-        function waitLoader() {
-            if (done) return;
+        function tick() {
+            if (seq !== gate.refreshSeq) return;
+
             if (loaderVisible()) {
-                seenLoader = true;
-                setTimeout(waitLoader, 200);
+                saw = true;
+                if (!coverEl) {
+                    showCover();
+                    coverEl = gate.cover;
+                }
+                if (Date.now() - started > 30000) {
+                    done();
+                    return;
+                }
+                setTimeout(tick, 200);
                 return;
             }
-            if (seenLoader || Date.now() - startedAt > 2500) {
-                reveal();
+
+            if (saw) {
+                done();
                 return;
             }
-            setTimeout(waitLoader, 200);
+
+            // пересборка не началась. Для смены профиля загрузчик появляется
+            // сразу при пересоздании активности, так что ждём недолго. Для того
+            // же профиля Lampa может обновиться позже, поэтому следим дольше
+            // (заставку в этом случае не показываем, пока не увидим загрузчик).
+            var grace = coverNow ? 800 : 5000;
+            if (Date.now() - started > grace) {
+                done();
+                return;
+            }
+            setTimeout(tick, 200);
         }
 
-        function afterStart() {
-            // даём главной показать свой загрузчик и ждём, пока он уйдёт
-            setTimeout(function () {
-                if (!done) waitLoader();
-            }, 150);
-        }
+        tick();
+    }
 
-        try {
-            Lampa.Listener.follow('activity', function (e) {
-                if (e && e.type === 'start') afterStart();
-            });
-        } catch (e) {}
-        setTimeout(reveal, 15000);
+    /* Пересборка главной под выбранный профиль: приложение не перезапускаем. */
+    function refreshMain() {
         setTimeout(function () {
             try {
                 if (Lampa.Activity && typeof Lampa.Activity.replace === 'function') {
@@ -586,12 +601,11 @@
                     Lampa.Activity.refresh();
                 }
             } catch (e) {
-                hideCoverIf(rebuildCover);
+                hideCover();
                 log('refresh', e);
             }
         }, 60);
     }
-
     function subscribe() {
         try {
             Lampa.Listener.follow('resize_end', function () {
