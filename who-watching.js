@@ -22,6 +22,12 @@
     if (window.who_watching_ready) return;
     window.who_watching_ready = true;
 
+    try {
+        window.Lampa.Lang.add({
+            who_watching_loading: { ru: 'Загрузка профиля', en: 'Loading profile' }
+        });
+    } catch (e) {}
+
     var APP_MIN = 348;              // Lampa 3.4.8; на более старых API другой — не лезем
     var STYLE_ID = 'who-watching-style';
     var MARK = 'who-watching';
@@ -38,6 +44,12 @@
         '.who-watching-cover{position:fixed;top:0;left:0;right:0;bottom:0;' +
             'background:#1d1f20;z-index:49;opacity:1;transition:opacity .2s}',
         '.who-watching-cover--hide{opacity:0}',
+        '.who-watching-cover__text{position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);' +
+            'text-align:center;font-size:1.4em;color:rgba(255,255,255,.75);pointer-events:none}',
+        '.who-watching-cover__dots i{font-style:normal;opacity:0;animation:who-watching-dot 1.2s infinite}',
+        '.who-watching-cover__dots i:nth-child(2){animation-delay:.2s}',
+        '.who-watching-cover__dots i:nth-child(3){animation-delay:.4s}',
+        '@keyframes who-watching-dot{0%,10%{opacity:0}30%,90%{opacity:1}100%{opacity:0}}',
         /* стеклянная тема: та же полупрозрачность и блюр, что у её панелей */
         'body.glass--style .who-watching-cover{background:rgba(38,40,41,.55);' +
             '-webkit-backdrop-filter:blur(1.6em);backdrop-filter:blur(1.6em)}',
@@ -144,11 +156,34 @@
 
     /* Заставка: от загрузки плагина до первого кадра выбора профиля за app не
        видно главной. Если профилей меньше двух — заставка уходит, Lampa как обычно. */
+    function loadingLabel() {
+        try {
+            var text = window.Lampa.Lang.translate('who_watching_loading');
+            if (text && text !== 'who_watching_loading') return text;
+        } catch (e) {}
+        return 'Загрузка профиля';
+    }
+
     function showCover() {
         try {
             if (gate.cover || !document.body) return;
             var el = document.createElement('div');
             el.className = 'who-watching-cover';
+
+            var text = document.createElement('div');
+            text.className = 'who-watching-cover__text';
+            text.appendChild(document.createTextNode(loadingLabel()));
+
+            var dots = document.createElement('span');
+            dots.className = 'who-watching-cover__dots';
+            for (var i = 0; i < 3; i++) {
+                var dot = document.createElement('i');
+                dot.appendChild(document.createTextNode('.'));
+                dots.appendChild(dot);
+            }
+            text.appendChild(dots);
+
+            el.appendChild(text);
             document.body.appendChild(el);
             gate.cover = el;
         } catch (e) {
