@@ -24,7 +24,8 @@
 
     try {
         window.Lampa.Lang.add({
-            who_watching_loading: { ru: 'Загрузка профиля', en: 'Loading profile' }
+            who_watching_loading_profiles: { ru: 'Загрузка профилей', en: 'Loading profiles' },
+            who_watching_loading_profile: { ru: 'Загрузка профиля', en: 'Loading profile' }
         });
     } catch (e) {}
 
@@ -156,23 +157,37 @@
 
     /* Заставка: от загрузки плагина до первого кадра выбора профиля за app не
        видно главной. Если профилей меньше двух — заставка уходит, Lampa как обычно. */
-    function loadingLabel() {
+    function loadingLabel(kind) {
+        var key = kind === 'profile' ? 'who_watching_loading_profile' : 'who_watching_loading_profiles';
         try {
-            var text = window.Lampa.Lang.translate('who_watching_loading');
-            if (text && text !== 'who_watching_loading') return text;
+            var text = window.Lampa.Lang.translate(key);
+            if (text && text !== key) return text;
         } catch (e) {}
-        return 'Загрузка профиля';
+        return kind === 'profile' ? 'Загрузка профиля' : 'Загрузка профилей';
     }
 
-    function showCover() {
+    /* kind: 'profiles' — пока грузится список (старт), 'profile' — после выбора */
+    function showCover(kind) {
+        kind = kind === 'profile' ? 'profile' : 'profiles';
         try {
-            if (gate.cover || !document.body) return;
+            if (gate.cover) {
+                if (gate.cover.__label !== kind) {
+                    gate.cover.__label = kind;
+                    if (gate.cover.__text) gate.cover.__text.nodeValue = loadingLabel(kind);
+                }
+                return;
+            }
+            if (!document.body) return;
+
             var el = document.createElement('div');
             el.className = 'who-watching-cover';
+            el.__label = kind;
 
             var text = document.createElement('div');
             text.className = 'who-watching-cover__text';
-            text.appendChild(document.createTextNode(loadingLabel()));
+            var caption = document.createTextNode(loadingLabel(kind));
+            el.__text = caption;
+            text.appendChild(caption);
 
             var dots = document.createElement('span');
             dots.className = 'who-watching-cover__dots';
@@ -581,7 +596,7 @@
         var started = Date.now();
         var saw = false;
 
-        showCover();
+        showCover('profile');
         coverEl = gate.cover;
 
         function done() {
@@ -596,7 +611,7 @@
             if (loaderVisible()) {
                 saw = true;
                 if (!coverEl) {
-                    showCover();
+                    showCover('profile');
                     coverEl = gate.cover;
                 }
                 if (Date.now() - started > 30000) {
@@ -699,7 +714,7 @@
             return;
         }
 
-        showCover();
+        showCover('profiles');
         whenStarted(function () {
             if (gate.opened) return;
             gate.opened = true;
@@ -725,7 +740,7 @@
        через полупрозрачный экран загрузки. */
     try {
         injectStyle(); // заставке нужен CSS до события ready
-        if (window.Lampa && Lampa.Account && Lampa.Account.Permit && Lampa.Account.Permit.token) showCover();
+        if (window.Lampa && Lampa.Account && Lampa.Account.Permit && Lampa.Account.Permit.token) showCover('profiles');
     } catch (e) {}
 
     try {
