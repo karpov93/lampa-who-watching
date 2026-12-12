@@ -36,6 +36,7 @@
     var PENDING_TIMEOUT = 10000;    // маркер «наш вызов» живёт не дольше
     var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
 var ACTIVITY_FALLBACK = 6000;   // если событие старта активности не пришло
+var GATE_BACK_GRACE = 2500;     // первые секунды после открытия гейта «назад» игнорируем
     var EXIT_MIN_AGE = 2500;        // раньше этого Lampa не показывает окно «Выход»
 
     /* CSS вставляется одной строкой; всё строго под маркером .who-watching,
@@ -422,6 +423,19 @@ var ACTIVITY_FALLBACK = 6000;   // если событие старта акти
     function requestExit() {
         try {
             if (!exitReady()) return; // раньше Lampa окно «Выход» не показывает
+            // На Android-проекторе система присылает «назад» почти сразу после
+            // запуска, уже когда гейт на экране. Это не пользователь: даём панели
+            // побыть на экране и не показываем выход. На ТВ так не делаем:
+            // там кнопка «назад» работает штатно.
+            var androidNonTv = false;
+            try {
+                androidNonTv = Lampa.Platform.is('android') && !Lampa.Platform.tv();
+            } catch (e) {}
+            if (androidNonTv && gate.openedAt &&
+                Date.now() - gate.openedAt < GATE_BACK_GRACE) {
+                log('back ignored, gate just opened');
+                return;
+            }
             log('back');
             var seq = ++gate.exitSeq;
 

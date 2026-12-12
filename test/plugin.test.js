@@ -90,7 +90,11 @@ function createHarness(options) {
 
     const Lampa = {
         Manifest: { app_digital: opts.version, app_version: '3.4.8-test' },
-        Platform: { is: () => false, desktop: () => false },
+        Platform: {
+            is: (name) => !!(opts.android && name === 'android'),
+            tv: () => !!opts.tv,
+            desktop: () => false
+        },
         Listener: {
             follow(name, fn) {
                 if (name === 'app') state.appListeners.push(fn);
@@ -306,7 +310,7 @@ test('контроллер подменяется только у нашего �
 test('«назад» на гейте: закрываем панель, возвращаем контроллер и просим окно «Выход»', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
     boot(h);
-    await sleep(GATE_DELAY + 200);
+    await sleep(GATE_DELAY + 2800);
 
     controller(h).back();
     await sleep(400);
@@ -322,7 +326,7 @@ test('«назад» на гейте: закрываем панель, возв�
 test('отмена в окне «Выход» возвращает выбор профиля', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
     boot(h);
-    await sleep(GATE_DELAY + 200);
+    await sleep(GATE_DELAY + 2800);
 
     controller(h).back();
     await sleep(400);
@@ -343,7 +347,7 @@ test('отмена в окне «Выход» возвращает выбор п
 test('выход из приложения не возвращает гейт', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
     boot(h);
-    await sleep(GATE_DELAY + 200);
+    await sleep(GATE_DELAY + 2800);
 
     controller(h).back();
     await sleep(400);
@@ -364,7 +368,7 @@ test('выход из приложения не возвращает гейт', 
 test('«назад» в первые секунды после запуска ничего не делает', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 0 });
     boot(h);
-    await sleep(GATE_DELAY + 200);
+    await sleep(GATE_DELAY + 2800);
 
     controller(h).back();
     assert(h.state.activityEvents.length === 0, 'рано показывать окно выхода');
@@ -397,6 +401,22 @@ test('раннее окно «Выход» во время загрузки пр
     assert(h.state.shown.length === 0, 'окно выхода не показывается');
     await sleep(GATE_DELAY + 300);
     assert(h.state.selectCalls === 1, 'гейт после загрузки открывается');
+});
+
+test('Android-проектор: «назад» сразу после появления гейта игнорируется', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000, android: true });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    controller(h).back();
+    await sleep(400);
+    assert(h.state.selectCloseCalls === 0, 'рано выходить не даём');
+    assert(h.state.activityEvents.length === 0, 'окно выхода не просим');
+
+    await sleep(2500);
+    controller(h).back();
+    await sleep(400);
+    assert(h.state.selectCloseCalls === 1, 'позже «назад» работает как обычно');
 });
 
 test('Lampa сама закрыла гейт при старте активности: гейт возвращается, выхода нет', async () => {
