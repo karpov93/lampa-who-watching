@@ -382,6 +382,23 @@ test('программное закрытие селекта не вызывае
     assert(h.state.activityEvents.length === 0, 'без нажатия «назад» окна выхода быть не должно');
 });
 
+test('раннее окно «Выход» во время загрузки профилей не показывается', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
+    boot(h);
+
+    // система прислала «назад», пока плагин ещё грузит список (видна заставка)
+    h.Lampa.Select.show({
+        title: 'Выход',
+        items: [{ title: 'Да, выйти', out: true }, { title: 'Отмена' }],
+        onSelect() {},
+        onBack() {}
+    });
+
+    assert(h.state.shown.length === 0, 'окно выхода не показывается');
+    await sleep(GATE_DELAY + 300);
+    assert(h.state.selectCalls === 1, 'гейт после загрузки открывается');
+});
+
 test('Lampa сама закрыла гейт при старте активности: гейт возвращается, выхода нет', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
     boot(h);

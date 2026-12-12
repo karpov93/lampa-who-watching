@@ -510,9 +510,13 @@ var ACTIVITY_FALLBACK = 6000;   // если событие старта акти
         // сразу после запуска. Пока гейт только открылся, такое окно не нужно.
         // Маркеры при этом не снимаем: гейт остаётся на экране и должен
         // сохранить свою раскладку.
-        if (items && items.length && !gate.awaitExit && gate.panel &&
-            gate.openedAt && Date.now() - gate.openedAt < 4000 &&
-            isExitPrompt(items)) {
+        var gateFresh = gate.openedAt && Date.now() - gate.openedAt < 4000;
+        // Либо ещё грузится список профилей (панели нет, видна заставка),
+        // либо гейт только что открылся. В обоих случаях это не осознанный
+        // выход пользователя, а системный «назад» при запуске Android.
+        var stillStarting = !!gate.cover && !gate.panel && !gate.openedAt;
+        if (items && items.length && !gate.awaitExit && isExitPrompt(items) &&
+            (stillStarting || (gate.panel && gateFresh))) {
             log('exit prompt suppressed');
             return false;
         }
