@@ -15,6 +15,12 @@ https://karpov93.github.io/lampa-who-watching/who-watching.js
 После добавления перезагрузите Lampa. Плагин загружается при каждом запуске приложения, так что обновления
 приходят сами.
 
+Если GitHub Pages не открывается (бывает в некоторых сетях), есть зеркало через jsDelivr:
+
+```
+https://cdn.jsdelivr.net/gh/karpov93/lampa-who-watching@main/who-watching.js
+```
+
 ## Приватность
 
 Плагин ничего не собирает: ни статистики, ни идентификаторов, ни логов. Настройки Lampa он тоже не меняет,

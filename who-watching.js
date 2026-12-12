@@ -34,7 +34,8 @@
     var MARK = 'who-watching';
     var PROFILE_ICON_RE = /\/img\/profiles\//;
     var PENDING_TIMEOUT = 10000;    // маркер «наш вызов» живёт не дольше
-    var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
+    var BUILD = '2026-12-12.1';   // метка сборки в консоли
+var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
 var ACTIVITY_FALLBACK = 6000;   // если событие старта активности не пришло
 var GATE_BACK_GRACE = 2500;     // первые секунды после открытия гейта «назад» игнорируем
     var EXIT_MIN_AGE = 2500;        // раньше этого Lampa не показывает окно «Выход»
@@ -853,7 +854,7 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
         }
         subscribe();
         gate.readyDone = true;
-        log('init', Lampa.Manifest ? Lampa.Manifest.app_version : '?');
+        log('init', Lampa.Manifest ? Lampa.Manifest.app_version : '?', 'build', BUILD);
         setTimeout(maybeGate, 0);
     }
 
@@ -861,6 +862,7 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
        успевает отрисоваться раньше события ready, и на телевизоре её видно
        через полупрозрачный экран загрузки. */
     try {
+        log('boot', BUILD);
         injectStyle(); // заставке нужен CSS до события ready
         wrapSelect();  // окно «Выход» может прийти ещё до app ready
         if (window.Lampa && Lampa.Account && Lampa.Account.Permit && Lampa.Account.Permit.token) showCover('profiles');
