@@ -124,6 +124,8 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
         reopenPending: false,
         selecting: false,
         exitSeq: 0,
+        lastBackAt: 0,
+        hideHadSelect: false,
         readyDone: false   // Lampa уже дошла до app ready
     };
 
@@ -317,6 +319,7 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
             clearTimeout(gate.hideTimer);
             restoreContent();
             gate.selecting = false;
+            gate.hideHadSelect = true;
 
             if (changed) refreshMain();
 
@@ -449,6 +452,23 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
     function requestExit() {
         try {
             if (!exitReady()) return; // раньше Lampa окно «Выход» не показывает
+
+            // Lampa 3.5.3 при старте активности в цикле зовёт back открытого
+            // окна (toContent), причём может сделать это несколько раз подряд.
+            // Это не пользователь. И сразу после открытия гейта не выходим.
+            if (gate.openedAt && Date.now() - gate.openedAt < 800) {
+                log('back skipped, gate fresh');
+                dbg('back skipped, gate fresh');
+                return;
+            }
+            if (gate.lastBackAt && Date.now() - gate.lastBackAt < 400) {
+                gate.lastBackAt = Date.now();
+                log('back skipped, burst');
+                dbg('back skipped, burst');
+                return;
+            }
+            gate.lastBackAt = Date.now();
+
             // На Android-проекторе система присылает «назад» почти сразу после
             // запуска, уже когда гейт на экране. Это не пользователь: даём панели
             // побыть на экране и не показываем выход. На ТВ так не делаем:
@@ -463,7 +483,7 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
                 return;
             }
             log('back');
-        dbg('requestExit');
+            dbg('requestExit');
             var seq = ++gate.exitSeq;
 
             // Lampa 3.5.3 при старте активности сама закрывает все окна и зовёт
@@ -778,8 +798,9 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
             Lampa.Select.listener.follow('hide', function (event) {
                 // закрылся именно наш селект, а не окно поверх него
                 if (!event || !event.active || event.active !== gate.object) return;
-                gate.selecting = true; // пункт выбран, пересборку запускаем сами
-                dbg('selected');
+                gate.selecting = true;
+                gate.hideHadSelect = false; // true, если реально выбрали пункт
+                dbg('hide');
                 gate.object = null;
                 gate.panel = null;
                 gate.focused = null;
@@ -792,11 +813,11 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
                 gate.focused = null;
                 hideCover();
                 gate.closedAt = Date.now();
-                dbg('gate close forced=' + (!gate.closingByUs && !gate.awaitExit && !gate.selecting));
+                dbg('close forced=' + (!gate.closingByUs && !gate.awaitExit && !gate.hideHadSelect));
 
                 // Lampa 3.5.3 закрывает окна при старте активности. Это не выбор
                 // профиля и не нажатие «назад», поэтому гейт надо открыть снова.
-                if (!gate.closingByUs && !gate.awaitExit && !gate.selecting) {
+                if (!gate.closingByUs && !gate.awaitExit && !gate.hideHadSelect) {
                     gate.reopenPending = true;
                     showCover('profiles'); // чтобы не мелькала главная, пока гейт возвращается
                     setTimeout(function () {

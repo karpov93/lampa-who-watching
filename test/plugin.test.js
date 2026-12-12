@@ -417,6 +417,22 @@ test('раннее окно «Выход» во время загрузки пр
     assert(h.state.selectCalls === 1, 'гейт после загрузки открывается');
 });
 
+test('«назад» сразу после открытия гейта игнорируется на любой платформе', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    controller(h).back();
+    await sleep(300);
+    assert(h.state.selectCloseCalls === 0, 'только что открытый гейт не закрываем');
+    assert(h.state.activityEvents.length === 0, 'окно выхода не просим');
+
+    await sleep(900);
+    controller(h).back();
+    await sleep(400);
+    assert(h.state.selectCloseCalls === 1, 'позже «назад» работает');
+});
+
 test('Android-проектор: «назад» сразу после появления гейта игнорируется', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000, android: true });
     boot(h);
