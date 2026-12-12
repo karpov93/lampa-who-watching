@@ -35,7 +35,7 @@
     var PROFILE_ICON_RE = /\/img\/profiles\//;
     var PENDING_TIMEOUT = 10000;    // маркер «наш вызов» живёт не дольше
     var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
-    var ACTIVITY_FALLBACK = 3000;   // если событие старта активности не пришло
+var ACTIVITY_FALLBACK = 6000;   // если событие старта активности не пришло
     var EXIT_MIN_AGE = 2500;        // раньше этого Lampa не показывает окно «Выход»
 
     /* CSS вставляется одной строкой; всё строго под маркером .who-watching,
@@ -113,7 +113,14 @@
         focused: null,
         cover: null,
         hideTimer: 0,
-        refreshSeq: 0
+        refreshSeq: 0,
+        lastStartAt: 0,      // когда Lampa стартовала активность
+        openedAt: 0,
+        closedAt: 0,
+        closingByUs: false,  // гейт закрываем сами (нажали «назад»)
+        reopenPending: false,
+        selecting: false,
+        exitSeq: 0
     };
 
     /* Последний зарегистрированный контроллер селекта: нужен, чтобы вернуть
@@ -251,6 +258,8 @@
        «Добавить профиль» — последней плиткой. */
     function prepareGate(object) {
         log('gate open');
+        gate.openedAt = Date.now();
+        gate.selecting = false;
         gate.object = object;
         object.fullsize = true;
         object.items = object.items.slice().reverse().map(withIconFallback);
@@ -280,6 +289,7 @@
 
             clearTimeout(gate.hideTimer);
             restoreContent();
+            gate.selecting = false;
 
             if (changed) refreshMain();
 
@@ -412,21 +422,37 @@
     function requestExit() {
         try {
             if (!exitReady()) return; // раньше Lampa окно «Выход» не показывает
-            var platform = Lampa.Platform;
-            var browser = platform && (platform.is('browser') || platform.desktop());
-            Lampa.Select.close();
+            log('back');
+            var seq = ++gate.exitSeq;
+
+            // Lampa 3.5.3 при старте активности сама закрывает все окна и зовёт
+            // back контроллера. Если это произошло, выходить не надо: пусть
+            // старт активности спокойно закончится, гейт вернётся сам.
             setTimeout(function () {
-                restoreContent();
-                if (browser) return; // на браузере окна выхода нет — панель просто закрылась
-                gate.awaitExit = true;
-                clearTimeout(gate.awaitTimer);
-                gate.awaitTimer = setTimeout(function () {
-                    if (!gate.awaitExit) return;
-                    gate.awaitExit = false;
-                    openGate(); // окно не появилось — возвращаем выбор профиля
-                }, 800);
-                Lampa.Activity.listener.send('backward', { count: Lampa.Activity.all().length });
-            }, 40);
+                if (seq !== gate.exitSeq) return;
+                if (gate.lastStartAt && Date.now() - gate.lastStartAt < 500) {
+                    log('back skipped, activity start');
+                    return;
+                }
+
+                var platform = Lampa.Platform;
+                var browser = platform && (platform.is('browser') || platform.desktop());
+                gate.closingByUs = true;
+                Lampa.Select.close();
+                setTimeout(function () {
+                    gate.closingByUs = false;
+                    restoreContent();
+                    if (browser) return; // на браузере окна выхода нет — панель просто закрылась
+                    gate.awaitExit = true;
+                    clearTimeout(gate.awaitTimer);
+                    gate.awaitTimer = setTimeout(function () {
+                        if (!gate.awaitExit) return;
+                        gate.awaitExit = false;
+                        openGate(); // окно не появилось — возвращаем выбор профиля
+                    }, 800);
+                    Lampa.Activity.listener.send('backward', { count: Lampa.Activity.all().length });
+                }, 40);
+            }, 150);
         } catch (e) {
             log('exit', e);
         }
@@ -478,18 +504,33 @@
     /* Возвращает false, если панель показывать не нужно (например, профиль один:
        родной список в этом случае — одна плитка и «Добавить профиль»). */
     function inspect(object) {
+        var items = object && object.items;
+
+        // На Android окно «Выход» иногда приходит само, из системного «назад»
+        // сразу после запуска. Пока гейт только открылся, такое окно не нужно.
+        // Маркеры при этом не снимаем: гейт остаётся на экране и должен
+        // сохранить свою раскладку.
+        if (items && items.length && !gate.awaitExit && gate.panel &&
+            gate.openedAt && Date.now() - gate.openedAt < 4000 &&
+            isExitPrompt(items)) {
+            log('exit prompt suppressed');
+            return false;
+        }
+
         stripMarkers();
-        if (!object || !object.items || !object.items.length) return true;
-        if (gate.awaitExit && isExitPrompt(object.items)) {
+        if (!items || !items.length) return true;
+
+        if (gate.awaitExit && isExitPrompt(items)) {
             gate.awaitExit = false;
             clearTimeout(gate.awaitTimer);
             wrapExit(object);
             return true;
         }
-        if (gate.pending && isProfiles(object.items)) {
+
+        if (gate.pending && isProfiles(items)) {
             gate.pending = false;
             clearTimeout(gate.pendingTimer);
-            if (object.items.length < 3) { // профиль один (плюс «Добавить профиль»)
+            if (items.length < 3) { // профиль один (плюс «Добавить профиль»)
                 hideCover();
                 return false;
             }
@@ -663,16 +704,56 @@
         } catch (e) {}
 
         try {
-            function forgot(event) {
+            Lampa.Listener.follow('activity', function (e) {
+                if (!e || e.type !== 'start') return;
+                gate.lastStartAt = Date.now();
+                log('activity start');
+                if (gate.reopenPending) {
+                    gate.reopenPending = false;
+                    setTimeout(function () {
+                        if (!gate.panel && !gate.pending && !gate.selecting) openGate();
+                    }, 300);
+                }
+            });
+        } catch (e) {}
+
+        try {
+            Lampa.Select.listener.follow('hide', function (event) {
                 // закрылся именно наш селект, а не окно поверх него
+                if (!event || !event.active || event.active !== gate.object) return;
+                gate.selecting = true; // пункт выбран, пересборку запускаем сами
+                gate.object = null;
+                gate.panel = null;
+                gate.focused = null;
+                hideCover();
+            });
+            Lampa.Select.listener.follow('close', function (event) {
                 if (!event || !event.active || event.active !== gate.object) return;
                 gate.object = null;
                 gate.panel = null;
                 gate.focused = null;
                 hideCover();
-            }
-            Lampa.Select.listener.follow('hide', forgot);
-            Lampa.Select.listener.follow('close', forgot);
+                gate.closedAt = Date.now();
+
+                // Lampa 3.5.3 закрывает окна при старте активности. Это не выбор
+                // профиля и не нажатие «назад», поэтому гейт надо открыть снова.
+                if (!gate.closingByUs && !gate.awaitExit && !gate.selecting) {
+                    gate.reopenPending = true;
+                    showCover('profiles'); // чтобы не мелькала главная, пока гейт возвращается
+                    setTimeout(function () {
+                        if (!gate.reopenPending) return;
+                        if (gate.panel || gate.pending || gate.selecting) {
+                            gate.reopenPending = false;
+                            hideCover();
+                            return;
+                        }
+                        gate.reopenPending = false;
+                        log('reopen gate after forced close');
+                        openGate();
+                    }, 700);
+                }
+                gate.selecting = false;
+            });
         } catch (e) {
             log('subscribe select', e);
         }
@@ -699,6 +780,25 @@
         setTimeout(finish, ACTIVITY_FALLBACK);
     }
 
+    /* Lampa 3.5.3 при старте активности закрывает все открытые окна
+       (Controller.toggle('content', true) -> toContent()). Поэтому ждём, пока
+       активность действительно станет текущей, и только потом открываем гейт. */
+    function openWhenReady(callback) {
+        var tries = 0;
+        (function check() {
+            var ready = false;
+            try {
+                ready = Lampa.Activity.all().length > 0 &&
+                    Lampa.Controller.enabled().name === 'content';
+            } catch (e) {}
+            if (ready || tries++ > 10) {
+                callback();
+                return;
+            }
+            setTimeout(check, 200);
+        })();
+    }
+
     function maybeGate() {
         if (gate.opened) return;
 
@@ -716,9 +816,11 @@
 
         showCover('profiles');
         whenStarted(function () {
-            if (gate.opened) return;
-            gate.opened = true;
-            openGate();
+            openWhenReady(function () {
+                if (gate.opened) return;
+                gate.opened = true;
+                openGate();
+            });
         });
     }
 

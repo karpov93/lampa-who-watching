@@ -65,10 +65,11 @@ function createHarness(options) {
         toggles: [],
         selectOpen: false,
         lastShown: null,
-        enabledName: 'select',
+        enabledName: 'content',
         nativeLeftCalls: 0,
         nativeBackCalls: 0,
-        appListeners: []
+        appListeners: [],
+        listeners: {}
     };
 
     const document = {
@@ -93,14 +94,21 @@ function createHarness(options) {
         Listener: {
             follow(name, fn) {
                 if (name === 'app') state.appListeners.push(fn);
+                else {
+                    state.listeners[name] = state.listeners[name] || [];
+                    state.listeners[name].push(fn);
+                }
             },
-            send() {}
+            send(name, payload) {
+                (state.listeners[name] || []).forEach((fn) => fn(payload));
+            }
         },
         Select: {
             show(object) {
                 state.shown.push(object);
                 state.lastShown = object;
                 state.selectOpen = true;
+                state.enabledName = 'select';
                 // как настоящий Select.show: в конце регистрирует свой контроллер
                 Lampa.Controller.add('select', {
                     left() { state.nativeLeftCalls++; },
@@ -301,8 +309,8 @@ test('«назад» на гейте: закрываем панель, возв�
     await sleep(GATE_DELAY + 200);
 
     controller(h).back();
+    await sleep(400);
     assert(h.state.selectCloseCalls === 1, 'панель закрывается родным Select.close');
-    await sleep(150);
 
     assert(h.state.toggles.indexOf('content') >= 0, 'контроллер возвращается в контент');
     assert(h.state.activityEvents.length === 1, 'должно уйти одно событие backward');
@@ -317,7 +325,7 @@ test('отмена в окне «Выход» возвращает выбор п
     await sleep(GATE_DELAY + 200);
 
     controller(h).back();
-    await sleep(150);
+    await sleep(400);
 
     const exitObject = {
         title: 'Выход',
@@ -338,7 +346,7 @@ test('выход из приложения не возвращает гейт', 
     await sleep(GATE_DELAY + 200);
 
     controller(h).back();
-    await sleep(150);
+    await sleep(400);
 
     const exitObject = {
         title: 'Выход',
@@ -372,6 +380,21 @@ test('программное закрытие селекта не вызывае
     (h.state.selectListeners.close || []).forEach((fn) => fn({ active: {} }));
 
     assert(h.state.activityEvents.length === 0, 'без нажатия «назад» окна выхода быть не должно');
+});
+
+test('Lampa сама закрыла гейт при старте активности: гейт возвращается, выхода нет', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
+    boot(h);
+    await sleep(GATE_DELAY + 200);
+
+    // Lampa 3.5.3 при старте активности закрывает все селекты
+    h.Lampa.Listener.send('activity', { type: 'start' });
+    h.Lampa.Select.close();
+    await sleep(1200);
+
+    assert(h.state.selectCalls === 2, 'после принудительного закрытия гейт открывается снова');
+    assert(h.state.shown.length === 2, 'панель показана повторно');
+    assert(h.state.activityEvents.length === 0, 'окно выхода не запрашивается');
 });
 
 test('тот же профиль: главную не пересобираем', async () => {
