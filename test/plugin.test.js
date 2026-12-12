@@ -386,6 +386,20 @@ test('программное закрытие селекта не вызывае
     assert(h.state.activityEvents.length === 0, 'без нажатия «назад» окна выхода быть не должно');
 });
 
+test('окно «Выход» до app ready не показывается', async () => {
+    const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
+
+    // системный «назад» прилетел, пока Lampa ещё грузится
+    h.Lampa.Select.show({
+        title: 'Выход',
+        items: [{ title: 'Да, выйти', out: true }, { title: 'Отмена' }],
+        onSelect() {},
+        onBack() {}
+    });
+
+    assert(h.state.shown.length === 0, 'окно выхода не показывается до ready');
+});
+
 test('раннее окно «Выход» во время загрузки профилей не показывается', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
     boot(h);

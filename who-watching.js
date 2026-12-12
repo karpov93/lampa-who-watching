@@ -121,7 +121,8 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
         closingByUs: false,  // гейт закрываем сами (нажали «назад»)
         reopenPending: false,
         selecting: false,
-        exitSeq: 0
+        exitSeq: 0,
+        readyDone: false   // Lampa уже дошла до app ready
     };
 
     /* Последний зарегистрированный контроллер селекта: нужен, чтобы вернуть
@@ -528,7 +529,7 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
         // Либо ещё грузится список профилей (панели нет, видна заставка),
         // либо гейт только что открылся. В обоих случаях это не осознанный
         // выход пользователя, а системный «назад» при запуске Android.
-        var stillStarting = !!gate.cover && !gate.panel && !gate.openedAt;
+        var stillStarting = (!!gate.cover && !gate.panel && !gate.openedAt) || !gate.readyDone;
         if (items && items.length && !gate.awaitExit && isExitPrompt(items) &&
             (stillStarting || (gate.panel && gateFresh))) {
             log('exit prompt suppressed');
@@ -851,6 +852,7 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
             log('wrap', e);
         }
         subscribe();
+        gate.readyDone = true;
         log('init', Lampa.Manifest ? Lampa.Manifest.app_version : '?');
         setTimeout(maybeGate, 0);
     }
@@ -860,6 +862,7 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
        через полупрозрачный экран загрузки. */
     try {
         injectStyle(); // заставке нужен CSS до события ready
+        wrapSelect();  // окно «Выход» может прийти ещё до app ready
         if (window.Lampa && Lampa.Account && Lampa.Account.Permit && Lampa.Account.Permit.token) showCover('profiles');
     } catch (e) {}
 
