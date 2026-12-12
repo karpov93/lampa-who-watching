@@ -39,6 +39,7 @@ var DEBUG = true;                // временная отладка на эк�
 var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
 var ACTIVITY_FALLBACK = 6000;   // если событие старта активности не пришло
 var GATE_BACK_GRACE = 2500;     // первые секунды после открытия гейта «назад» игнорируем
+var START_QUIET = 700;          // ждём тишину после старта активности перед гейтом
     var EXIT_MIN_AGE = 2500;        // раньше этого Lampa не показывает окно «Выход»
 
     /* CSS вставляется одной строкой; всё строго под маркером .who-watching,
@@ -861,6 +862,31 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
         setTimeout(finish, ACTIVITY_FALLBACK);
     }
 
+    /* Lampa 3.5.3 может стартовать активность повторно почти сразу после
+       первого старта, и каждый старт закрывает открытые окна. Ждём, пока
+       старты утихнут, иначе гейт открывается и тут же закрывается — видно
+       двойное появление панели. */
+    function whenQuiet(callback) {
+        var done = false;
+        var timer = 0;
+        function finish() {
+            if (done) return;
+            done = true;
+            callback();
+        }
+        function reset() {
+            clearTimeout(timer);
+            timer = setTimeout(finish, START_QUIET);
+        }
+        try {
+            if (Lampa.Activity.all && Lampa.Activity.all().length) reset();
+            Lampa.Listener.follow('activity', function (e) {
+                if (e && e.type === 'start') reset();
+            });
+        } catch (e) {}
+        setTimeout(finish, ACTIVITY_FALLBACK);
+    }
+
     /* Lampa 3.5.3 при старте активности закрывает все открытые окна
        (Controller.toggle('content', true) -> toContent()). Поэтому ждём, пока
        активность действительно станет текущей, и только потом открываем гейт. */
@@ -897,10 +923,13 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
 
         showCover('profiles');
         whenStarted(function () {
-            openWhenReady(function () {
-                if (gate.opened) return;
-                gate.opened = true;
-                openGate();
+            whenQuiet(function () {
+                openWhenReady(function () {
+                    if (gate.opened) return;
+                    gate.opened = true;
+                    dbg('open gate after quiet');
+                    openGate();
+                });
             });
         });
     }

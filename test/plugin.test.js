@@ -13,7 +13,7 @@ const path = require('path');
 const vm = require('vm');
 
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'who-watching.js'), 'utf8');
-const GATE_DELAY = 300;
+const GATE_DELAY = 1400;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function makeItems(list) {
@@ -422,7 +422,7 @@ test('раннее окно «Выход» во время загрузки пр
 test('«назад» сразу после открытия гейта игнорируется на любой платформе', async () => {
     const h = createHarness({ profiles: [1, 2], launchAge: 5000 });
     boot(h);
-    await sleep(GATE_DELAY + 200);
+    await sleep(GATE_DELAY - 300);
 
     controller(h).back();
     await sleep(300);
