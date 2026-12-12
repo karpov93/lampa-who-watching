@@ -122,6 +122,8 @@ function createHarness(options) {
             close() {
                 state.selectCloseCalls++;
                 state.selectOpen = false;
+                // как настоящий close$b: сначала hide, затем close
+                (state.selectListeners.hide || []).forEach((fn) => fn({ active: state.lastShown }));
                 (state.selectListeners.close || []).forEach((fn) => fn({ active: state.lastShown }));
             },
             opened() {

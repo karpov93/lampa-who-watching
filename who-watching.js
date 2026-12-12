@@ -801,7 +801,8 @@ var GATE_BACK_GRACE = 2500;     // первые секунды после отк
                 gate.selecting = true;
                 gate.hideHadSelect = false; // true, если реально выбрали пункт
                 dbg('hide');
-                gate.object = null;
+                // gate.object не сбрасываем: сразу за hide может прийти close
+                // (Select.close()), и обработчик close должен узнать свой селект
                 gate.panel = null;
                 gate.focused = null;
                 hideCover();
