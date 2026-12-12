@@ -34,8 +34,7 @@
     var MARK = 'who-watching';
     var PROFILE_ICON_RE = /\/img\/profiles\//;
     var PENDING_TIMEOUT = 10000;    // маркер «наш вызов» живёт не дольше
-    var BUILD = '2026-12-12.2-debug';
-var DEBUG = true;                // временная отладка на экране
+    var BUILD = '2026-12-12.3';
 var TUNE_TIMEOUT = 2000;        // ждём регистрацию контроллера нашего селекта
 var ACTIVITY_FALLBACK = 6000;   // если событие старта активности не пришло
 var GATE_BACK_GRACE = 2500;     // первые секунды после открытия гейта «назад» игнорируем
@@ -130,27 +129,6 @@ var START_QUIET = 700;          // ждём тишину после старта
         readyDone: false   // Lampa уже дошла до app ready
     };
 
-    var trace = [];
-    function dbg(tag) {
-        if (!DEBUG) return;
-        try {
-            if (!document.body) return;
-            var el = document.getElementById('who-watching-debug');
-            if (!el) {
-                el = document.createElement('div');
-                el.id = 'who-watching-debug';
-                el.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:200;' +
-                    'padding:.4em .6em;font:12px monospace;line-height:1.35;color:#fff;' +
-                    'background:rgba(0,0,0,.65);white-space:pre-wrap;pointer-events:none';
-                document.body.appendChild(el);
-            }
-            var t = ((Date.now() - (window.app_time_launch || Date.now())) / 1000).toFixed(1);
-            trace.push(t + ' ' + tag);
-            if (trace.length > 8) trace.shift();
-            el.textContent = trace.join('\n');
-        } catch (e) {}
-    }
-
     /* Последний зарегистрированный контроллер селекта: нужен, чтобы вернуть
        нашу навигацию после возврата из вложенного окна («Выход»). */
     var lastController = null;
@@ -204,7 +182,6 @@ var START_QUIET = 700;          // ждём тишину после старта
     /* kind: 'profiles' — пока грузится список (старт), 'profile' — после выбора */
     function showCover(kind) {
         kind = kind === 'profile' ? 'profile' : 'profiles';
-        dbg('cover ' + kind);
         try {
             if (gate.cover) {
                 if (gate.cover.__label !== kind) {
@@ -287,7 +264,6 @@ var START_QUIET = 700;          // ждём тишину после старта
        «Добавить профиль» — последней плиткой. */
     function prepareGate(object) {
         log('gate open');
-        dbg('gate open');
         gate.openedAt = Date.now();
         gate.selecting = false;
         gate.object = object;
@@ -459,13 +435,11 @@ var START_QUIET = 700;          // ждём тишину после старта
             // Это не пользователь. И сразу после открытия гейта не выходим.
             if (gate.openedAt && Date.now() - gate.openedAt < 800) {
                 log('back skipped, gate fresh');
-                dbg('back skipped, gate fresh');
                 return;
             }
             if (gate.lastBackAt && Date.now() - gate.lastBackAt < 400) {
                 gate.lastBackAt = Date.now();
                 log('back skipped, burst');
-                dbg('back skipped, burst');
                 return;
             }
             gate.lastBackAt = Date.now();
@@ -484,7 +458,6 @@ var START_QUIET = 700;          // ждём тишину после старта
                 return;
             }
             log('back');
-            dbg('requestExit');
             var seq = ++gate.exitSeq;
 
             // Lampa 3.5.3 при старте активности сама закрывает все окна и зовёт
@@ -580,7 +553,6 @@ var START_QUIET = 700;          // ждём тишину после старта
         if (items && items.length && !gate.awaitExit && isExitPrompt(items) &&
             (stillStarting || (gate.panel && gateFresh))) {
             log('exit prompt suppressed');
-        dbg('prompt suppressed');
             return false;
         }
 
@@ -588,7 +560,6 @@ var START_QUIET = 700;          // ждём тишину после старта
         if (!items || !items.length) return true;
 
         if (gate.awaitExit && isExitPrompt(items)) {
-            dbg('our exit prompt shown');
             gate.awaitExit = false;
             clearTimeout(gate.awaitTimer);
             wrapExit(object);
@@ -776,7 +747,6 @@ var START_QUIET = 700;          // ждём тишину после старта
                 if (!e || e.type !== 'start') return;
                 gate.lastStartAt = Date.now();
                 log('activity start');
-                dbg('activity start');
                 if (gate.reopenPending) {
                     gate.reopenPending = false;
                     setTimeout(function () {
@@ -787,21 +757,11 @@ var START_QUIET = 700;          // ждём тишину после старта
         } catch (e) {}
 
         try {
-            Lampa.Activity.listener.follow('popstate', function (e) {
-                dbg('popstate ' + (e && e.count));
-            });
-            Lampa.Activity.listener.follow('backward', function (e) {
-                dbg('backward ' + (e && e.count));
-            });
-        } catch (e) {}
-
-        try {
             Lampa.Select.listener.follow('hide', function (event) {
                 // закрылся именно наш селект, а не окно поверх него
                 if (!event || !event.active || event.active !== gate.object) return;
                 gate.selecting = true;
                 gate.hideHadSelect = false; // true, если реально выбрали пункт
-                dbg('hide');
                 // gate.object не сбрасываем: сразу за hide может прийти close
                 // (Select.close()), и обработчик close должен узнать свой селект
                 gate.panel = null;
@@ -815,7 +775,6 @@ var START_QUIET = 700;          // ждём тишину после старта
                 gate.focused = null;
                 hideCover();
                 gate.closedAt = Date.now();
-                dbg('close forced=' + (!gate.closingByUs && !gate.awaitExit && !gate.hideHadSelect));
 
                 // Lampa 3.5.3 закрывает окна при старте активности. Это не выбор
                 // профиля и не нажатие «назад», поэтому гейт надо открыть снова.
@@ -927,7 +886,6 @@ var START_QUIET = 700;          // ждём тишину после старта
                 openWhenReady(function () {
                     if (gate.opened) return;
                     gate.opened = true;
-                    dbg('open gate after quiet');
                     openGate();
                 });
             });
@@ -944,7 +902,6 @@ var START_QUIET = 700;          // ждём тишину после старта
         }
         subscribe();
         gate.readyDone = true;
-        dbg('app ready');
         log('init', Lampa.Manifest ? Lampa.Manifest.app_version : '?', 'build', BUILD);
         setTimeout(maybeGate, 0);
     }
@@ -954,7 +911,6 @@ var START_QUIET = 700;          // ждём тишину после старта
        через полупрозрачный экран загрузки. */
     try {
         log('boot', BUILD);
-        dbg('boot ' + BUILD);
         injectStyle(); // заставке нужен CSS до события ready
         wrapSelect();  // окно «Выход» может прийти ещё до app ready
         if (window.Lampa && Lampa.Account && Lampa.Account.Permit && Lampa.Account.Permit.token) showCover('profiles');
